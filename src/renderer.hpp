@@ -8,7 +8,9 @@
 // events only between blocks, as the DLLs do. Actions therefore take effect at the next
 // block boundary after they arrive (at most one block, 1.5 / 2.9 ms, of latency).
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -21,6 +23,13 @@
 #include "module.hpp"
 
 namespace hvyxg {
+
+/// A float sample (full scale ±1) as a 32-bit integer at a 16-bit sample's scale: ±32768, rounded
+/// to nearest, not clipped (NaN = 0).
+inline std::int32_t to_s16_scale(float x) {
+    const float v = x * 32768.0f;
+    return v != v ? 0 : static_cast<std::int32_t>(std::lrint(std::clamp(v, -2147483520.0f, 2147483520.0f)));
+}
 
 class Renderer {
 public:
@@ -44,8 +53,21 @@ public:
     /// A SysEx message arrived: a sleeping engine B stays awake for at least 250 ms.
     void sysex_received();
 
-    /// Render `interleaved_stereo.size() / 2` frames (L, R, L, R, …).
+    /// Render `interleaved_stereo.size() / 2` frames (L, R, L, R, …): the whole mix, the routed
+    /// parts' outputs added in.
     void render(std::span<float> interleaved_stereo);
+
+    /// Part outputs (Synth::set_part_outputs): the parts whose bit is set render to their own
+    /// output (Buses::routed) from the next block on.
+    void set_part_outputs(std::uint64_t mask) { routed_next_ = mask; }
+    std::uint64_t part_outputs() const { return routed_next_; }
+    /// Render `frames` frames: the main mix into `main`, and part p's output into `parts[p]`
+    /// (indexed by part, interleaved stereo) for each p in `have`, both from frame `offset` of
+    /// the buffers on. A part the current block routed but `have` lacks is added into the main mix; a
+    /// part in `have` the block did not route gets silence (it is in the main mix). `T` is float,
+    /// or int32_t at a 16-bit sample's scale (`to_s16_scale`).
+    template <class T>
+    void render(T* main, T* const* parts, std::uint64_t have, std::size_t offset, std::size_t frames);
 
     /// Something may still be audible: a voice is sounding, an effect tail is ringing, or
     /// less than the sleep delay has passed since both went quiet.
@@ -111,6 +133,9 @@ private:
     /// Free voices of A and B as read at the start of the block, minus two per note-on given.
     std::int64_t budget_a_ = 0;
     std::int64_t budget_b_ = 0;
+
+    /// Part outputs: the mask for the next block, and the current block's (`buses_.routed`).
+    std::uint64_t routed_next_ = 0;
 
     Buses buses_;
     /// The current block's output, interleaved; `pos_` frames of it already handed out.

@@ -1787,7 +1787,7 @@ void ToneModule50::render(Buses& buses) {
         // A voice whose chip voice has ended stays busy until the AEG monitor frees it.
         if (!v.in_use || !v.chip.active()) continue;
         update(v, false);
-        v.chip.set_chain(buses.chain_of(v.part->id));
+        v.chip.set_chain(buses.chain_of(v.part->id), v.part->id);
         if (!v.chip.begin()) continue;
         cur->voice[cur->n++] = &v;
         if (cur->n == accel::kBatchFill) {

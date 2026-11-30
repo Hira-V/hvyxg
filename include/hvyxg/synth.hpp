@@ -176,6 +176,37 @@ public:
     /// nearest), not clipped: Hira-V's `midi::Instrument::render` and hvopl3's driver.
     void render(std::int32_t* interleaved_stereo, std::size_t frames);
 
+    /// Part outputs (docs/ENGINE.md, "Part outputs"). Bit i of the mask is part i, across the
+    /// ports: port i / 16, part i % 16 of that port (the part, not its receive channel). The parts
+    /// selected render to their own stereo output instead of into the main mix: their dry signal
+    /// after their own processing (XG2.0 insertion blocks, the variation when it is their
+    /// insertion effect, part EQ and HPF), at their volume, expression and pan. Their reverb,
+    /// chorus and (system) variation sends still feed the system effects, whose returns stay in
+    /// the main mix; the multi EQ is the main mix's alone. Bits at or above `part_count()` are
+    /// dropped. `render(out, frames)` keeps rendering the whole mix (the routed parts added
+    /// back). Real-time safe.
+    ///
+    /// A change applies from the next engine block boundary, like a MIDI message: frames already
+    /// rendered keep the routing they were rendered with. Until that boundary a newly selected
+    /// part's buffer is silent (its sound is still in the main mix) and a newly deselected
+    /// part's sound is added to the main mix. No frame is lost or doubled, so the sum of the
+    /// outputs stays the plain render through every change.
+    void set_part_outputs(std::uint64_t mask);
+    /// The parts selected now (the mask as set, bits beyond the parts dropped).
+    std::uint64_t part_outputs() const;
+    /// The largest number of part outputs (4 ports of 16 parts).
+    static constexpr std::size_t kMaxPartOutputs = 64;
+
+    /// Render `frames` frames: the main mix into `main` and part k's output into `parts[k]`,
+    /// for the selected parts in ascending part order (k = 0 the lowest), all interleaved
+    /// stereo, full scale ±1.0 as `render`. A selected part with no buffer (`parts` shorter
+    /// than the selection, or a null entry) is mixed into `main`, so with an empty `parts`
+    /// this is `render`. Without a selection it renders exactly what `render` does.
+    /// main + Σ parts equals `render`'s output within float rounding (docs/ENGINE.md).
+    void render(float* main, std::span<float* const> parts, std::size_t frames);
+    /// The same as 32-bit integers at a 16-bit sample's scale, each output rounded on its own.
+    void render(std::int32_t* main, std::span<std::int32_t* const> parts, std::size_t frames);
+
     /// Power-on state (XG mode, as both DLLs); pending messages are dropped.
     void reset();
 
@@ -202,6 +233,8 @@ public:
 private:
     friend struct SynthAccess;
     struct Impl;
+    template <class T>
+    void render_outputs(T* main, std::span<T* const> parts, std::size_t frames);
     std::unique_ptr<Impl> impl_;
 };
 

@@ -149,8 +149,10 @@ std::vector<Msg> workload(int round) {
 }
 
 /// Allocations inside `render` while it applies `round`s of the workload (queued with frame
-/// offsets, so they are applied inside render), twice over.
-std::uint64_t render_allocations(std::shared_ptr<const hvyxg::Bank> bank, std::uint16_t polyphony, float steal_fade) {
+/// offsets, so they are applied inside render), twice over. With `part_outputs`, through the
+/// part-output render, the mask changing every round (set_part_outputs counted too).
+std::uint64_t render_allocations(std::shared_ptr<const hvyxg::Bank> bank, std::uint16_t polyphony, float steal_fade,
+                                 bool part_outputs = false) {
     hvyxg::Synth::Options o;
     o.tables = test::tables();
     o.bank = std::move(bank);
@@ -158,6 +160,13 @@ std::uint64_t render_allocations(std::shared_ptr<const hvyxg::Bank> bank, std::u
     o.steal_fade_ms = steal_fade;
     hvyxg::Synth s(o);
     std::vector<float> buf(2 * 4096);
+    std::vector<std::vector<float>> outs(16, std::vector<float>(2 * 4096));
+    std::vector<float*> ptrs;
+    for (auto& v : outs) ptrs.push_back(v.data());
+    const auto render = [&](std::size_t frames) {
+        if (part_outputs) s.render(buf.data(), std::span<float* const>(ptrs), frames);
+        else s.render(buf.data(), frames);
+    };
     const auto run = [&](bool armed) {
         std::uint64_t n = 0;
         for (int round = 0; round < 8; ++round) {
@@ -166,9 +175,10 @@ std::uint64_t render_allocations(std::shared_ptr<const hvyxg::Bank> bank, std::u
             for (const Msg& m : msgs) s.midi(m, at += 37);
             g_count = 0;
             g_armed = armed;
-            for (int i = 0; i < 6; ++i) s.render(buf.data(), 4096);
-            s.render(buf.data(), 1);
-            s.render(buf.data(), 300);
+            if (part_outputs) s.set_part_outputs(round % 4 == 0 ? 0 : 0x0203u * static_cast<std::uint64_t>(round));
+            for (int i = 0; i < 6; ++i) render(4096);
+            render(1);
+            render(300);
             g_armed = false;
             n += g_count;
         }
@@ -253,6 +263,7 @@ TEST_CASE("render does not allocate (real banks)") {
         CAPTURE(syxg50);
         CHECK(render_allocations(bank, 0, 0.0f) == 0);
         CHECK(render_allocations(bank, 256, 25.0f) == 0);
+        CHECK(render_allocations(bank, 0, 0.0f, true) == 0);
     }
 }
 

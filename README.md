@@ -106,6 +106,8 @@ In `include/hvyxg/` (all of it: `hvyxg/hvyxg.hpp`), namespace `hvyxg`:
 | `ump(words, offset)` | One Universal MIDI Packet: MIDI 1.0 channel voice, 7-bit SysEx, System Reset; the group is the port |
 | `render(float*, frames)` | Interleaved stereo, full scale ±1.0 |
 | `render(int32_t*, frames)` | The same at a 16-bit sample's scale, not clipped |
+| `set_part_outputs(mask)`, `part_outputs()` | Parts (bit i = part i, across the ports) that render to their own stereo output instead of into the main mix |
+| `render(main, parts, frames)` | The main mix and one interleaved stereo buffer per selected part (float or int32); they sum to `render`'s output: [docs/ENGINE.md](docs/ENGINE.md), "Part outputs" |
 | `reset()` | Power-on: XG mode, pending messages dropped |
 | `load_bank(...)` | A bank from files, vectors, or memory the caller owns (`BankMemory`), shared by any number of synths |
 | `load_engine_tables(tables, dll)` | The engine tables from a DLL image into an `EngineTables` the caller owns |
@@ -125,7 +127,7 @@ In `include/hvyxg/` (all of it: `hvyxg/hvyxg.hpp`), namespace `hvyxg`:
 
 Errors are `hvyxg::BankError` in the API that reads files, and `hvyxg::Error` in the core's, which
 builds with `HVYXG_NO_FILES=1` for hosts without exceptions or files. The version is in
-`hvyxg/version.hpp` (`HVYXG_VERSION_STRING`, `"0.2.0"`). Threads, the embedded core and how each
+`hvyxg/version.hpp` (`HVYXG_VERSION_STRING`, `"0.3.0"`). Threads, the embedded core and how each
 engine follows its reference: [docs/ENGINE.md](docs/ENGINE.md).
 
 ## The command-line renderer: render_yxg
@@ -174,6 +176,14 @@ committed) or named by environment variables; without them they skip. Every inpu
 fuzzed. The asset tree, the build checks and the fuzzers: [docs/TESTING.md](docs/TESTING.md).
 
 ## Status
+
+0.3.0 adds part outputs: `set_part_outputs` picks parts that render to their own stereo outputs
+instead of into the main mix (the drums to a bus of their own, say), and `render(main, parts,
+frames)` hands out the main mix and one buffer per selected part. A part's output carries its
+dry sound after its own insertion effects and part EQ; its sends still feed reverb, chorus and the
+system variation, which return to the main mix. The outputs sum to the plain render within float
+rounding. Unused, every render is bit-identical to 0.2.0's and costs nothing more; each routed
+part costs about 0.002 % of a core. The rules: [docs/ENGINE.md](docs/ENGINE.md), "Part outputs".
 
 0.2.0 adds accelerated paths for Hira-V's RISC-V machines, built where the target defines them:
 RVV 1.0 (the X280) and XTheadVector (the C920) with `HVYXG_ACCEL_RVV`, and the A25's in-order scalar

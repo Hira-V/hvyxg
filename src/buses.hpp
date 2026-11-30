@@ -12,6 +12,7 @@
 // kernels, returns, pans, effect-to-effect sends) belongs to the system effects.
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 
@@ -49,6 +50,24 @@ struct Buses {
         return chains == 0 || id >= kMaxParts ? -1 : part_chain[id];
     }
 
+    /// Part outputs (Synth::set_part_outputs): bit p of `routed` sends part p's dry pair to
+    /// `part_l/r[p]` instead of `dry_l/r`, at the very point it would enter the dry bus -- the
+    /// voices' dry pair (a chained or variation-insertion part's goes to its effect first), the
+    /// chain's output (fx_insertion.cpp) and the variation's return in insertion connection
+    /// (fx_system.cpp). Sends, the chain pre-buses and the variation input are untouched: what a
+    /// part sends still reaches the system effects, whose returns stay on the dry bus. Set by the
+    /// renderer before `clear`; only the routed parts' outputs are cleared, so nothing costs
+    /// anything while `routed` is 0.
+    std::uint64_t routed = 0;
+    std::array<Channel, kMaxParts> part_l{};
+    std::array<Channel, kMaxParts> part_r{};
+
+    /// Whether part `id` renders to its own output.
+    bool routed_part(std::size_t id) const { return routed != 0 && id < kMaxParts && (routed >> id & 1u) != 0; }
+    /// Where part `id`'s dry pair goes: its own output or the dry bus.
+    Channel& dry_l_of(std::size_t id) { return routed_part(id) ? part_l[id] : dry_l; }
+    Channel& dry_r_of(std::size_t id) { return routed_part(id) ? part_r[id] : dry_r; }
+
     void clear() {
         for (Channel* c : {&dry_l, &dry_r, &reverb, &chorus_l, &chorus_r, &variation_l,
                            &variation_r})
@@ -56,6 +75,11 @@ struct Buses {
         for (std::size_t i = 0; i < chains; ++i) {
             chain_l[i].fill(0.0f);
             chain_r[i].fill(0.0f);
+        }
+        for (std::uint64_t m = routed; m != 0; m &= m - 1) {
+            const auto p = static_cast<std::size_t>(std::countr_zero(m));
+            part_l[p].fill(0.0f);
+            part_r[p].fill(0.0f);
         }
     }
 

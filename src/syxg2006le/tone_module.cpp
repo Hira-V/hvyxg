@@ -1160,9 +1160,10 @@ void ToneModule2006::render(Buses& buses) {
         const std::uint32_t events = ctx_.shared.events ? *ctx_.shared.events : 0;
         const bool kept = o.ctl_valid && ctx_.shared.events && o.ctl_events == events && o.ctl_epoch == epoch_;
         const Slot& s = o.dying ? dying_[static_cast<std::size_t>(&o - objs_.data())] : slots_[o.owner];   // (read only when not kept)
-        const int chain = buses.chain_of(kept ? o.ctl_part : s.part->id);
-        out[0] = chain < 0 ? buses.dry_l.data() : buses.chain_l[static_cast<std::size_t>(chain)].data();
-        out[1] = chain < 0 ? buses.dry_r.data() : buses.chain_r[static_cast<std::size_t>(chain)].data();
+        const std::size_t part_id = kept ? o.ctl_part : s.part->id;
+        const int chain = buses.chain_of(part_id);
+        out[0] = chain < 0 ? buses.dry_l_of(part_id).data() : buses.chain_l[static_cast<std::size_t>(chain)].data();
+        out[1] = chain < 0 ? buses.dry_r_of(part_id).data() : buses.chain_r[static_cast<std::size_t>(chain)].data();
         // Superset part EQ / HPF: live on melodic voices, latched at note-on on drum notes.
         if (!s.drum && !kept) {
             EqMemo& em = eq_memo_[s.part->id % eq_memo_.size()];

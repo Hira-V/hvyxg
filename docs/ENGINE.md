@@ -18,7 +18,7 @@ MIDI front end ──actions──▶ hvyxg::Renderer ──▶ ToneModule::rend
   supplies the drum-setup RAM image of each kit. `load_bank` picks the engine from the header.
 - `module.hpp`: `ToneModule`, `SystemEffects`, `ModuleContext`.
 - `buses.hpp`: the per-block mix buses (dry L/R, mono reverb send, chorus L/R, variation L/R),
-  in output units.
+  in output units, and the routed parts' own dry pairs ("Part outputs" below).
 - `renderer.hpp`: runs the modules in the engine's block size (S-YXG50 128, 2006LE 64); MIDI
   actions take effect at block boundaries, as in the DLLs.
 - `attenuation.hpp`: the attenuation → gain law both DLLs share.
@@ -895,6 +895,99 @@ SSE ones, float instead of x87 arithmetic, the 32.32 sample phase, the SVF coeff
 the S-YXG50's one-block-late right dry gain, the sleep-gate thresholds, any output rate. Not
 covered (unknown DLL behaviour or not yet modelled): the hvyxg decisions listed under *Front
 end* where the DLLs were not measured, and all-notes-off under sustain.
+
+## Part outputs (`Synth::set_part_outputs`)
+
+A host can take chosen parts out of the main mix, each on its own stereo output, e.g. the drum
+part to a bus of its own:
+
+```cpp
+synth.set_part_outputs(1u << 9 | 1u << 1);       // parts 2 and 10 (bit i = part i)
+float main[2 * 480], p2[2 * 480], p10[2 * 480];
+float* parts[] = {p2, p10};                       // ascending part order
+synth.render(main, parts, 480);                   // main mix + one interleaved pair per part
+```
+
+| Call | |
+|---|---|
+| `set_part_outputs(std::uint64_t mask)` | Bit i = part i across the ports (port i / 16, part i % 16); bits at or above `part_count()` dropped. Real-time safe |
+| `part_outputs()` | The mask in effect for the next block (as set, trimmed to the parts) |
+| `render(float* main, std::span<float* const> parts, frames)` | `main` and `parts[k]` (the k-th selected part, lowest first), each `2 · frames` interleaved floats, full scale ±1.0 |
+| `render(std::int32_t* main, std::span<std::int32_t* const> parts, frames)` | The same at a 16-bit sample's scale, each output rounded on its own |
+| `Synth::kMaxPartOutputs` | 64 (4 ports × 16 parts) |
+
+The mask selects parts, not MIDI channels: a part keeps its output when its receive channel
+moves. `render(out, frames)` stays the whole mix (the routed parts are added back), and a
+selected part whose buffer is missing (`parts` shorter than the selection, or a null entry) is
+mixed into `main` as well, so no call ever drops a part. With no part selected the new call
+renders exactly what `render` does, and nothing in the engines changes: every existing render is
+bit-identical.
+
+**Where the split is made: the effects rule.** A routed part's output carries what it would
+otherwise have put on the dry bus, at the point it would have put it there (`Buses::routed`,
+`dry_l_of` / `dry_r_of`):
+
+- the voices' dry pair, after the voice's own part EQ and HPF, at the part's volume,
+  expression, master volume, dry level and pan;
+- for a part with XG2.0 insertion blocks, the chain's output after the blocks (the chain then
+  applies volume, pan and dry level as it does into the main mix);
+- for the variation insertion part (variation connection = insertion), the variation's return:
+  in insertion connection the variation is that part's insertion effect, only that part feeds
+  it, so its output is the part's. A drum key with variation send 0 bypasses the effect as
+  before, onto the part's output.
+
+The part's reverb, chorus and (system connection) variation sends are unchanged: they still
+feed the system effects, and the system effects' returns stay in the main mix, as does the
+variation's own send to reverb / chorus in insertion connection. This follows the XG2.0 routing
+chart: an insertion effect sits inside the part, between its voices and its level / pan /
+sends, while reverb, chorus and the system variation are shared units fed by every part's
+sends and returned to the stereo output. A part's sends belong to the shared units' input, not
+to the part's own sound; keeping them where they are is also what keeps the outputs summing to
+the plain render. A host that wants a routed part without system effects sets that part's
+sends to 0 (CC91 / CC93 / CC94, or `08 nn 12–14`) and adds its own.
+
+The XG2.0 multi EQ (`02 40`) is the master EQ of the stereo output, after the effect returns:
+it stays on the main mix only and the part outputs do not pass through it. It is flat by
+default (and never runs in DLL-exact mode); while it is not flat, the main mix is equalised and
+the parts are not, so the sum identity below holds with a flat multi EQ only.
+
+With the MU banks' second engine (the patched DLL's polyphony 256), both engines route the same
+parts; engine B's part outputs are added to engine A's as its dry bus is.
+
+**The sum identity.** main + Σ parts equals the plain render within float rounding. Both sides
+add exactly the same products (each voice's ramped dry contribution, each chain's and the
+variation's return, the effect returns); only the order of the additions differs, as each
+output accumulates its own share. With `n` terms in a sample and `k` part outputs, recursive
+summation bounds the difference by
+
+    |plain − (main + Σ parts)| ≤ 2 · γ(n + k) · Σ|tᵢ|,   γ(m) = m·u / (1 − m·u),  u = 2⁻²⁴
+
+(Σ|tᵢ| the terms' magnitudes; the host's own float sum of the outputs included). In practice
+the difference is a few float ulps of the signal: 1.3 … 2.8 · 10⁻⁷ in the test scenes and the
+first 20 s of BEATXG (peaks 0.7 … 1.0, every part or the drums alone routed, both engines),
+9.5 · 10⁻⁷ for 150 sustained MU-bank voices over both engines. `tests/part_outputs_test.cpp`
+holds it to 2⁻¹⁷ (half an LSB of a 16-bit sample). A part alone with no sends is reproduced bit
+for bit on its own output (the same terms in the same order) and the main mix is exactly 0. The
+int32 render rounds each output on its own, so its outputs sum to the plain int32 render within
+(k + 1) / 2 + 1/2 LSB.
+
+**Mask changes.** A new mask applies from the next engine block boundary (128 frames on the
+S-YXG50, 64 on the S-YXG2006LE), like a MIDI message: frames already rendered keep the routing
+they were rendered with. The buffers of a call follow the mask as it is when the call is made;
+over the rest of a block rendered before the change, a newly selected part's buffer is silent
+(the part is still in the main mix) and a newly deselected part's sound is added into the main
+mix. So no frame is lost or doubled, the outputs sum to the plain render through every change,
+and the voices and effects never notice: the switch is a hard cut between outputs at a block
+boundary (a step on each of the two outputs, none in their sum). A host that processes the
+part's bus differently from the main mix and wants no click either changes the mask while the
+part is silent or crossfades its own bus gains over a block.
+
+**Cost.** Unused, nothing: a mask of 0 only adds one test per voice and chain, within the
+bench's noise (PERFORMANCE.md, "Part outputs"). Used, the cost does not depend on the voices:
+each routed part clears and hands out its own pair per block, about 0.0015 … 0.002 % of a
+core (15 … 20 µs of CPU per second of audio, a twentieth of a voice) per routed part. Memory: the buses carry a pair of block buffers for every possible part (64 KB per
+synth, twice that with the MU banks' second engine), allocated with the synth so that
+rendering and mask changes never allocate.
 
 ## Threads and real-time use
 

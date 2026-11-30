@@ -3,6 +3,7 @@
 #include "renderer.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <type_traits>
 #include <variant>
 
@@ -110,6 +111,8 @@ void Renderer::handle_action(const Action& action) {
 }
 
 void Renderer::render_block() {
+    // Part outputs: a mask set since the last block applies from this one (Buses::routed).
+    buses_.routed = tones_ ? routed_next_ : 0;
     buses_.clear();
     if (tones_) {
         effects_->prepare(buses_);
@@ -123,6 +126,7 @@ void Renderer::render_block() {
         }
         if (b_ && b_->awake > 0) {
             Buses& bb = b_->buses;
+            bb.routed = buses_.routed;
             bb.clear();
             b_->effects->prepare(bb);
             b_->tones->render(bb);
@@ -130,6 +134,13 @@ void Renderer::render_block() {
             for (std::size_t i = 0; i < block_; ++i) {
                 buses_.dry_l[i] += bb.dry_l[i];
                 buses_.dry_r[i] += bb.dry_r[i];
+            }
+            for (std::uint64_t m = bb.routed; m != 0; m &= m - 1) {
+                const auto p = static_cast<std::size_t>(std::countr_zero(m));
+                for (std::size_t i = 0; i < block_; ++i) {
+                    buses_.part_l[p][i] += bb.part_l[p][i];
+                    buses_.part_r[p][i] += bb.part_r[p][i];
+                }
             }
             if (b_->tones->free_voices() < b_->tones->polyphony())
                 b_->awake = 4 * static_cast<std::int64_t>(sample_rate_);
@@ -163,13 +174,74 @@ void Renderer::render(std::span<float> interleaved_stereo) {
     while (frames > 0) {
         if (pos_ == len_) render_block();
         const std::size_t n = std::min(frames, len_ - pos_);
-        std::copy_n(out_.data() + 2 * pos_, 2 * n, dst);
-        pos_ += n;
+        if (buses_.routed == 0) {
+            std::copy_n(out_.data() + 2 * pos_, 2 * n, dst);
+            pos_ += n;
+            frames_ += n;
+        } else {
+            render<float>(dst, nullptr, 0, 0, n);  // the routed parts back into the mix
+        }
         dst += 2 * n;
         frames -= n;
-        frames_ += n;
     }
 }
+
+namespace {
+
+template <class T>
+T sample_of(float x) {
+    if constexpr (std::is_same_v<T, float>) return x;
+    else return to_s16_scale(x);
+}
+
+} // namespace
+
+template <class T>
+void Renderer::render(T* main, T* const* parts, std::uint64_t have, std::size_t offset, std::size_t frames) {
+    std::size_t done = offset;
+    const std::size_t end = offset + frames;
+    while (done < end) {
+        if (pos_ == len_) render_block();
+        const std::size_t n = std::min(end - done, len_ - pos_);
+        const std::uint64_t routed = buses_.routed;
+        // The main mix, with the parts routed in this block that have no buffer added back.
+        std::array<float, 2 * Buses::kMaxBlock> mix;
+        std::copy_n(out_.data() + 2 * pos_, 2 * n, mix.data());
+        for (std::uint64_t m = routed & ~have; m != 0; m &= m - 1) {
+            const auto p = static_cast<std::size_t>(std::countr_zero(m));
+            const float* l = buses_.part_l[p].data() + pos_;
+            const float* r = buses_.part_r[p].data() + pos_;
+            for (std::size_t i = 0; i < n; ++i) {
+                mix[2 * i] += l[i];
+                mix[2 * i + 1] += r[i];
+            }
+        }
+        T* dst = main + 2 * done;
+        for (std::size_t i = 0; i < 2 * n; ++i) dst[i] = sample_of<T>(mix[i]);
+        // Each part with a buffer: its output, or silence while the block has it in the main mix.
+        for (std::uint64_t m = have; m != 0; m &= m - 1) {
+            const auto p = static_cast<std::size_t>(std::countr_zero(m));
+            T* o = parts[p] + 2 * done;
+            if ((routed >> p & 1u) == 0) {
+                std::fill_n(o, 2 * n, T{});
+                continue;
+            }
+            const float* l = buses_.part_l[p].data() + pos_;
+            const float* r = buses_.part_r[p].data() + pos_;
+            for (std::size_t i = 0; i < n; ++i) {
+                o[2 * i] = sample_of<T>(l[i]);
+                o[2 * i + 1] = sample_of<T>(r[i]);
+            }
+        }
+        pos_ += n;
+        frames_ += n;
+        done += n;
+    }
+}
+
+template void Renderer::render<float>(float*, float* const*, std::uint64_t, std::size_t, std::size_t);
+template void Renderer::render<std::int32_t>(std::int32_t*, std::int32_t* const*, std::uint64_t, std::size_t,
+                                             std::size_t);
 
 bool Renderer::needs_render() const {
     return sleep_delay_frames_ == 0 || quiet_frames_ < sleep_delay_frames_;

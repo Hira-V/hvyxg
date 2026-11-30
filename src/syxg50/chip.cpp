@@ -496,8 +496,9 @@ void ChipVoice::render_end(Buses& buses, float* x) {
 
     const bool chained = chain_ >= 0 && static_cast<std::size_t>(chain_) < buses.chains;
     const auto c = static_cast<std::size_t>(chained ? chain_ : 0);
-    std::array<Buses::Channel*, 7> bus{chained ? &buses.chain_l[c] : &buses.dry_l,
-                                       chained ? &buses.chain_r[c] : &buses.dry_r,
+    const auto part = static_cast<std::size_t>(part_);
+    std::array<Buses::Channel*, 7> bus{chained ? &buses.chain_l[c] : &buses.dry_l_of(part),
+                                       chained ? &buses.chain_r[c] : &buses.dry_r_of(part),
                                        &buses.reverb,   &buses.chorus_l, &buses.chorus_r,
                                        &buses.variation_l, &buses.variation_r};
     // The buses that receive anything, mixed in one pass: their gain ramps are independent add

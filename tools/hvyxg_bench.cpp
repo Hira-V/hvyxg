@@ -5,8 +5,10 @@
 // is the best of --repeat runs. "load" = CPU time / audio time (100 % = one core in real time).
 //
 // usage: hvyxg-bench [--plugin DLL]... [--plugin-path DIR] [--bin F --data F] [--enable-mu] [--rate HZ]
-//                    [--seconds S] [--repeat R]
+//                    [--seconds S] [--repeat R] [--ports N] [--part-outputs MASK]
 //                    [--interp linear|hermite|lanczos] MODE [ARGS]
+//   --part-outputs MASK  render through the part-output call (Synth::set_part_outputs), the parts
+//                     of MASK (bit i = part i; 0x.. hex) each to its own buffer
 //   voices [N…]       sustained voices (organ, effects off): load per voice count
 //   effects           each reverb / chorus / variation (system, insertion) / XG2.0 insertion
 //                     type over 16 sustained voices, as extra load
@@ -16,6 +18,7 @@
 #include <time.h>
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -44,7 +47,32 @@ struct Config {
     hvyxg::Synth::Options o;
     double seconds = 5.0;
     int repeat = 3;
+    /// Part outputs: render through the part-output call with this mask (unset: `render`).
+    bool part_outputs = false;
+    std::uint64_t part_mask = 0;
 };
+
+/// A render as the config asks: the plain call, or the part-output call with a buffer for
+/// every selected part (`outs`, made by `part_buffers`).
+struct Outputs {
+    std::vector<std::vector<float>> bufs;
+    std::vector<float*> ptrs;
+};
+
+Outputs part_buffers(hvyxg::Synth& s, const Config& c, std::size_t frames) {
+    Outputs o;
+    if (!c.part_outputs) return o;
+    s.set_part_outputs(c.part_mask);
+    const int n = std::popcount(s.part_outputs());
+    o.bufs.assign(static_cast<std::size_t>(n), std::vector<float>(2 * frames));
+    for (auto& b : o.bufs) o.ptrs.push_back(b.data());
+    return o;
+}
+
+void render(hvyxg::Synth& s, const Config& c, Outputs& o, float* main, std::size_t frames) {
+    if (c.part_outputs) s.render(main, std::span<float* const>(o.ptrs), frames);
+    else s.render(main, frames);
+}
 
 Msg xg(std::initializer_list<std::uint8_t> addr_data) {
     Msg m{0xF0, 0x43, 0x10, 0x4C};
@@ -88,11 +116,12 @@ std::size_t hold_voices(hvyxg::Synth& s, std::size_t voices) {
 /// renders on; the state is steady for sustained voices).
 double measure(hvyxg::Synth& s, const Config& c) {
     std::vector<float> buf(2 * 512);
+    Outputs outs = part_buffers(s, c, 512);
     const auto frames = static_cast<std::size_t>(c.seconds * s.sample_rate());
     double best = 1e30;
     for (int r = 0; r < c.repeat; ++r) {
         const double t0 = cpu_now();
-        for (std::size_t done = 0; done < frames; done += 512) s.render(buf.data(), 512);
+        for (std::size_t done = 0; done < frames; done += 512) render(s, c, outs, buf.data(), 512);
         best = std::min(best, (cpu_now() - t0) / c.seconds);
     }
     return best;
@@ -257,6 +286,7 @@ int song_mode(Config& c, const std::vector<std::string>& files) {
             const double rate = s.sample_rate();
             const std::size_t blk = 128;
             std::vector<float> buf(2 * blk);
+            Outputs outs = part_buffers(s, c, blk);
             std::vector<double> blocks;
             const auto end = static_cast<std::uint64_t>((static_cast<double>(song->length_us()) / 1e6 + 3.0) * rate);
             blocks.reserve(static_cast<std::size_t>(end / blk + 1));
@@ -270,7 +300,7 @@ int song_mode(Config& c, const std::vector<std::string>& files) {
                     s.ump(std::span(e.ump, e.words), static_cast<std::uint32_t>(fr > at ? fr - at : 0));
                 }
                 const double t0 = cpu_now();
-                s.render(buf.data(), blk);
+                render(s, c, outs, buf.data(), blk);
                 const double dt = cpu_now() - t0;
                 total += dt;
                 blocks.push_back(dt);
@@ -295,7 +325,7 @@ int song_mode(Config& c, const std::vector<std::string>& files) {
 int usage() {
     std::fprintf(stderr,
                  "usage: hvyxg-bench [--plugin DLL]... [--plugin-path DIR] [--bin F --data F] [--enable-mu] [--rate HZ]\n"
-                 "                   [--seconds S] [--repeat R]\n"
+                 "                   [--seconds S] [--repeat R] [--ports N] [--part-outputs MASK]\n"
                  "                   [--interp linear|hermite|lanczos] voices [N…] | effects | worst [N] | song FILE…\n");
     return 2;
 }
@@ -321,6 +351,11 @@ int main(int argc, char** argv) {
         else if (a == "--rate") c.o.sample_rate = std::stof(next());
         else if (a == "--seconds") c.seconds = std::stod(next());
         else if (a == "--repeat") c.repeat = std::max(1, std::stoi(next()));
+        else if (a == "--ports") c.o.ports = std::stoul(next());
+        else if (a == "--part-outputs") {
+            c.part_outputs = true;
+            c.part_mask = std::stoull(next(), nullptr, 0);
+        }
         else if (a == "--interp") {
             const std::string m = next();
             c.o.interpolation = m == "hermite" ? hvyxg::Interpolation::Hermite

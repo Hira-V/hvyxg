@@ -467,7 +467,8 @@ void InsertionFx::process(Buses& buses, std::size_t frames) {
         if (!ch.primed) ch.gain = g;
         ch.primed = true;
         const float inv = 1.0f / static_cast<float>(frames);
-        const std::array<float*, 7> dst = {buses.dry_l.data(),    buses.dry_r.data(),
+        // A routed part's chain output is its own output (Buses::routed).
+        const std::array<float*, 7> dst = {buses.dry_l_of(ch.part).data(), buses.dry_r_of(ch.part).data(),
                                            buses.reverb.data(),   buses.chorus_l.data(),
                                            buses.chorus_r.data(), buses.variation_l.data(),
                                            buses.variation_r.data()};

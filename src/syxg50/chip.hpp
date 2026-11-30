@@ -128,8 +128,12 @@ public:
 
     /// Render one block into the buses (adds).
     void render(Buses& buses, const RateTables& rt, Interpolation interp);
-    /// Render the dry pair into insertion chain `chain` of the buses (−1: the dry bus).
-    void set_chain(int chain) { chain_ = chain; }
+    /// Render the dry pair into insertion chain `chain` of the buses (−1: the dry bus, or part
+    /// `part`'s own output when the buses route it: Buses::dry_l_of).
+    void set_chain(int chain, std::size_t part) {
+        chain_ = static_cast<std::int16_t>(chain);
+        part_ = static_cast<std::int16_t>(part);
+    }
 
     /// The DLL's physical chip voice (0..255) this voice was keyed on, -1 none.
     int phys = -1;
@@ -214,7 +218,8 @@ private:
     std::int32_t pan_l_cur_ = 0, pan_l_tgt_ = 0;
     std::int32_t pan_r_cur_ = 0, pan_r_tgt_ = 0;
     std::int32_t dry_ = kAttenOff, rev_ = kAttenOff, cho_ = kAttenOff, var_ = kAttenOff;
-    int chain_ = -1;
+    std::int16_t chain_ = -1;
+    std::int16_t part_ = 0;
     /// Gains (without the envelope) at the start and end of the block:
     /// dry L, dry R, reverb, chorus L, chorus R, variation L, variation R; and the mix ramps' ends
     /// (gain × envelope), worked out by control.

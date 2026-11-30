@@ -60,6 +60,30 @@ insertion, four insertion blocks: distortion, phaser, rotary, auto wah; the part
 blocks render through their chains) adds 0.7 % of a core at 32 voices and 3.6 % at 1024
 (*Worst cases* against *Voices*).
 
+## Part outputs
+
+`hvyxg-bench --part-outputs MASK` renders through the part-output call (`Synth::set_part_outputs`,
+ENGINE.md "Part outputs"), each selected part into its own buffer; `--ports N` gives it up to 64
+parts. Against the build before the feature (two interleaved rounds, the same machine and load):
+
+| Load (S-YXG50 / S-YXG2006LE) | 0 voices | 32 voices | 128 voices |
+|---|---:|---:|---:|
+| before the feature | 0.02 / 0.01 % | 1.21 / 1.17 … 1.18 % | 4.79 … 4.84 / 4.67 % |
+| feature unused (`render`) | 0.02 / 0.01 % | 1.18 … 1.21 / 1.17 … 1.18 % | 4.78 … 4.89 / 4.62 … 4.69 % |
+| 1 part routed (part 10) | 0.02 / 0.02 % | 1.21 / 1.16 … 1.20 % | 4.78 … 4.79 / 4.62 … 4.79 % |
+| 16 parts routed | 0.04 / 0.04 % | 1.25 / 1.22 … 1.23 % | 4.83 … 4.86 / 4.65 … 4.83 % |
+| 64 parts routed (4 ports, S-YXG50) | 0.10 % | | 4.99 % (4.87 unrouted) |
+
+Songs (S-YXG50, best of 3, two rounds): BEATXG 1.22 … 1.23 % before, 1.23 … 1.27 % unused, 1.23 …
+1.25 % with all 16 parts routed; TrekMedG 1.82 / 1.82 … 1.88 / 1.81 … 1.85 %; SunDude 1.28 … 1.33 /
+1.27 … 1.28 / 1.27 … 1.30 %: no difference above the noise.
+
+Unused, the feature costs nothing measurable: the voices and chains test one mask that is 0.
+Used, the cost does not grow with the voices: each routed part clears its pair of block buffers
+and hands them out, about **0.0015 … 0.002 % of a core per routed part** (15 … 20 µs of CPU per
+second of audio, a twentieth of a sounding voice's 350 µs); 16 parts 0.02 … 0.03 %, all 64 about
+0.1 %. Memory: 64 KB per synth for the part buffers (128 KB with the MU banks' second engine).
+
 ## Worst cases
 
 Every effect and all four insertion blocks on, all voices sounding (load), and the slowest

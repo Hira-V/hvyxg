@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <string>
 
@@ -218,6 +219,61 @@ void Synth::render(float* out, std::size_t frames) {
         done += n;
         m.frame += n;
     }
+}
+
+void Synth::set_part_outputs(std::uint64_t mask) {
+    const std::size_t parts = impl_->front.part_count();
+    impl_->renderer.set_part_outputs(parts >= kMaxPartOutputs ? mask : mask & ((std::uint64_t{1} << parts) - 1));
+}
+
+std::uint64_t Synth::part_outputs() const { return impl_->renderer.part_outputs(); }
+
+namespace {
+
+/// The selected parts' buffers by part (parts[k] is the k-th selected part's), and which parts
+/// have one.
+template <class T>
+std::uint64_t buffers_by_part(std::uint64_t mask, std::span<T* const> parts, std::array<T*, Synth::kMaxPartOutputs>& by) {
+    std::uint64_t have = 0;
+    std::size_t k = 0;
+    for (std::uint64_t m = mask; m != 0 && k < parts.size(); m &= m - 1, ++k) {
+        const auto p = static_cast<std::size_t>(std::countr_zero(m));
+        if (parts[k] == nullptr) continue;
+        by[p] = parts[k];
+        have |= std::uint64_t{1} << p;
+    }
+    return have;
+}
+
+} // namespace
+
+template <class T>
+void Synth::render_outputs(T* main, std::span<T* const> parts, std::size_t frames) {
+    Impl& m = *impl_;
+    std::array<T*, kMaxPartOutputs> by{};
+    // The buffers follow the mask as it is now; a block rendered before a change is handed out
+    // into them as Renderer::render describes.
+    const std::uint64_t have = buffers_by_part(m.renderer.part_outputs(), parts, by);
+    std::size_t done = 0;
+    while (done < frames) {
+        std::size_t n = m.renderer.frames_to_boundary();
+        if (n == 0) {
+            m.apply_due();
+            n = m.renderer.block_size();
+        }
+        n = std::min(n, frames - done);
+        m.renderer.render(main, by.data(), have, done, n);
+        done += n;
+        m.frame += n;
+    }
+}
+
+void Synth::render(float* main, std::span<float* const> parts, std::size_t frames) {
+    render_outputs(main, parts, frames);
+}
+
+void Synth::render(std::int32_t* main, std::span<std::int32_t* const> parts, std::size_t frames) {
+    render_outputs(main, parts, frames);
 }
 
 void Synth::ump(std::span<const std::uint32_t> w, std::uint32_t frame_offset) {

@@ -36,6 +36,7 @@ export HVYXG_MU_BIN=…/SXGMU1KX.TBL HVYXG_MU_DATA=…/SXGMU1KX.UPCM   # an SXG-
 export HVYXG_MU_ROMS=…/roms/mu1000:…/roms/waves   # MU ROM files / dirs (':'-separated); default roms/
 export HVYXG_MU2000_BIN=…/SXGMU2KX.TBL HVYXG_MU2000_DATA=…/SXGMU2KX.UPCM   # optional: MU2000 check
 export HVYXG_MU_PLUGIN=…/syxg1000.dll   # optional: an SXG-Create-NF --embed plugin of the MU bank
+export HVYXG_PART_SONG=…/song.mid       # the part-output test's song (default midi/XG/BEATXG.mid)
 ```
 
 ## Build checks

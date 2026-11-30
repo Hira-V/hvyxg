@@ -533,10 +533,15 @@ void SystemFx::process_variation(Buses& buses, std::size_t frames, bool reverb_o
     const float g0 = var_fade_;
     const float step = advance_fade(var_fade_, frames);
     const float rl = variation_return(false), rr = variation_return(true);
+    // In insertion connection the variation is its part's insertion effect: the return goes to
+    // that part's own output when the buses route it (Buses::routed).
+    const midi::Part* ins = buses.routed ? insertion_part() : nullptr;
+    float* dl = ins ? buses.dry_l_of(ins->id).data() : buses.dry_l.data();
+    float* dr = ins ? buses.dry_r_of(ins->id).data() : buses.dry_r.data();
     float g = g0;
     for (std::size_t n = 0; n < frames; ++n, g += step) {
-        buses.dry_l[n] += g * rl * var_l_[n];
-        buses.dry_r[n] += g * rr * var_r_[n];
+        dl[n] += g * rl * var_l_[n];
+        dr[n] += g * rr * var_r_[n];
     }
     if (reverb_on) {
         const float sl = variation_to_reverb(false), sr = variation_to_reverb(true);
