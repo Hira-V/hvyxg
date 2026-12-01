@@ -1,0 +1,60 @@
+# A release for each version tag (vX.Y.Z), with the README's Status entry for that version as its
+# notes. The tag must match the version in CMakeLists.txt. A release already made is left alone.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag against CMakeLists.txt
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          ver=$(sed -n 's/^project(hvyxg VERSION \([0-9][0-9.]*\).*/\1/p' CMakeLists.txt)
+          if [ "v${ver}" != "${tag%%-*}" ]; then
+            echo "::error::tag ${tag} doesn't match CMakeLists.txt's version ${ver}"
+            exit 1
+          fi
+          echo "VERSION=${ver}" >> "$GITHUB_ENV"
+
+      - name: Notes from the README's Status entry
+        run: |
+          # The paragraphs under "## Status" from the one that starts with this version up to the
+          # next version's, each joined onto one line; relative links pointed at the tag.
+          awk -v ver="${VERSION}" '
+            /^## / { status = ($0 == "## Status"); if (!status) on = 0; next }
+            !status { next }
+            /^[0-9]+\.[0-9]+\.[0-9]+[ ,]/ { on = (index($0, ver) == 1 && substr($0, length(ver) + 1, 1) ~ /[ ,]/) }
+            !on { next }
+            /^$/ { if (para != "") { print para; print "" } para = ""; next }
+            { para = (para == "") ? $0 : para " " $0 }
+            END { if (on && para != "") print para }
+          ' README.md \
+            | sed -E "s#\]\(((docs|include|src|tools|tests)/[^)]*|[A-Z_]+\.md)\)#](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/\1)#g" \
+            > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::README.md has no Status entry for ${VERSION}"
+            exit 1
+          fi
+          cat notes.md
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" > /dev/null 2>&1; then
+            echo "A release for ${GITHUB_REF_NAME} already exists; leaving it."
+            exit 0
+          fi
+          pre=
+          case "${GITHUB_REF_NAME}" in *-*) pre=--prerelease ;; esac
+          gh release create "${GITHUB_REF_NAME}" --verify-tag $pre \
+            --title "hvyxg ${GITHUB_REF_NAME#v}" --notes-file notes.md
