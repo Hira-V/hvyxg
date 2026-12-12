@@ -963,6 +963,12 @@ void ToneModule2006::kill_all(const midi::Part& part) {
     // CC120: every note fades out at release rate 0x70.
     remove_voices([&](const Slot& s) { return s.part == &part; }, 0x70);
     notes_[part.id % notes_.size()].list.clear();
+    // Superset steal fade: the part's stolen voices still fading out are no longer its notes;
+    // a cut (all sound off, resets, mono / part-mode changes) takes them too, at the same rate.
+    for (std::size_t i = 0; i < objs_.size(); ++i) {
+        Obj& o = objs_[i];
+        if (o.dying && o.dsp.active() && o.dsp.steal_fading() && dying_[i].part == &part) o.dsp.kill(tables_, 0x70);
+    }
 }
 
 ControllerSums ToneModule2006::sums_for(const midi::Part& part, std::uint8_t note, bool drum, bool insertion) const {

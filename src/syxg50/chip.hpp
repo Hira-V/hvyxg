@@ -114,6 +114,17 @@ public:
     void stop() { active_ = false; }
     /// Superset: fade the sound out linearly over `samples` (a stolen voice), then end.
     void start_steal_fade(std::uint32_t samples) { steal_fade_.start(samples); }
+    /// On its way to silence by itself: a release (decay register bit 7, whose target is
+    /// always silence) or the linear release, and no steal fade running. Otherwise only a
+    /// register write ends the sound (a decay may hold its target) or a steal fade does.
+    bool releasing() const { return locked_ || ((reg500_ & 0x80) != 0 && !steal_fade_.active()); }
+    /// Holding: a decay (not a release) has reached its target, where the AEG stays until a
+    /// register write moves it on.
+    bool holding() const { return active_ && state_ == 3 && reached_ && (reg500_ & 0x80) == 0; }
+    /// A steal fade was started (the voice ends with it, or before).
+    bool steal_fading() const { return steal_fade_.active(); }
+    /// The part this voice renders for (`set_chain`).
+    std::size_t part() const { return static_cast<std::size_t>(part_); }
     /// The AEG reached its decay target (chip status bit 0x40 clear) in a decay state.
     bool decay_reached() const { return (state_ == 3 || state_ == 4) && reached_; }
     /// Current envelope amplitude (end of last block).

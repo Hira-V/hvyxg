@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Kevin H. Patterson
+# SPDX-License-Identifier: BSD-3-Clause (see LICENSE)
 # A release for each version tag (vX.Y.Z), with the README's Status entry for that version as its
 # notes. The tag must match the version in CMakeLists.txt. A release already made is left alone.
 name: release

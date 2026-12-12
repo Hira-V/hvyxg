@@ -183,9 +183,25 @@ private:
     };
     std::vector<NoteScore> note_score_;
     std::vector<std::uint8_t> phys_busy_;
-    /// Chip voices whose register set was freed while they still sound (stolen / cut
-    /// voices fading out, binds a fresh chip voice to each key-on).
-    std::vector<ChipVoice> tails_;
+    /// Chip voices whose register set was taken by another note while they still sound
+    /// (stolen / cut voices fading out, binds a fresh chip voice to each key-on).
+    /// No register set points at a tail, so nothing writes its registers; what its register
+    /// set would still have done is kept with it (`Tail`, `render_tails`).
+    struct Tail {
+        ChipVoice chip;
+        /// The voice was still in D1 (stage 3 / 5, a drum key freed by its auto-release): the
+        /// D2 the AEG monitor starts once D1 is reached (`monitor`), else the sound would hold.
+        bool d2_due = false;
+        int d2r = 0, d2l = 0;
+        /// The voice's release rate register, for a tail that settles on a level it would hold.
+        int rr = 0;
+    };
+    std::vector<Tail> tails_;
+    void render_tails(Buses& buses);
+    /// All sound off / reset beyond the part's voice list: damp what would sound on by itself
+    /// (`ChipVoice::releasing` false) among the freed register sets still sounding and the
+    /// tails, of part `part` (nullptr: every part).
+    void cut_lingering(const midi::Part* part);
     /// The EQ / HPF of the drum key being started (start_drum → start_element).
     eq::VoiceEqSettings drum_eq_{};
     std::array<PartState, midi::kMaxPartSize> parts_{};

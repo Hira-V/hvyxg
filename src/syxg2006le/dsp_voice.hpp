@@ -109,6 +109,8 @@ public:
     void kill(const RateTables& t, int rate = 0x70);
     /// Superset: fade the sound out linearly over `samples` (a stolen voice), then end.
     void start_steal_fade(std::uint32_t samples) { steal_fade_.start(samples); }
+    /// A steal fade was started (the voice ends with it, or before).
+    bool steal_fading() const { return steal_fade_.active(); }
     /// One 64-sample tick, mixed into `out` (one buffer per output).
     void render(RateTables& t, const VoiceControls& c,
                 std::array<float*, kOutputs> out, Interpolation interp);

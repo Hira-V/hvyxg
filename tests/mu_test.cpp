@@ -205,3 +205,77 @@ TEST_CASE("mu: the patched DLL's second engine takes notes once A is full") {
     CHECK(two > one + 2);
     CHECK(two == doctest::Approx(marker_db(true, true, 256)).epsilon(0.02));
 }
+
+namespace {
+
+/// A Power-kit tom fill on part 10 (each tom an own-wave key with a drum auto-release, its D1
+/// still running when the auto-release frees the register set), `wait` frames, then a
+/// 16-note piano chord on part 1 that takes every register set again, the toms' included.
+/// Polyphony 16. `r` is left with the chord held.
+void tom_takeover(test::Rig& r, std::size_t wait) {
+    r.program(9, 16);
+    r.render(882);
+    for (std::uint8_t k : {41, 43, 45, 47, 48, 50}) r.note_on(9, k, 127);
+    r.render(wait);
+    for (std::uint8_t k = 40; k < 56; ++k) r.note_on(0, k, 100);
+    r.render(2205);  // 50 ms: every stolen voice has been damped out
+}
+
+} // namespace
+
+TEST_CASE("mu: a register set taken over before its auto-released drum key reached D2 does not leak its voice") {
+    HVYXG_NEED_TABLES();
+    // The MU banks' toms decay in D1 to a level they would hold and leave the rest to D2, which
+    // the AEG monitor starts once D1 is reached. A tom whose auto-release had freed its register
+    // set, and whose register set a new note took before that, played on as a tail that nothing
+    // moved to D2: it held forever, counted as a voice, rendered every block, and no note-off,
+    // all sound off or reset reached it (songs on repeat piled them up).
+    const auto b = mu_bank();
+    if (!b) return;
+    for (const std::size_t wait : {17640u, 26460u, 35280u}) {   // 400, 600, 800 ms
+        CAPTURE(wait);
+        test::Rig r(b, 16);
+        tom_takeover(r, wait);
+        // The chord held 3 s more: the toms have long decayed, the chord's 16 voices are all
+        // that sound (a tail may sound beyond the register sets, but not for good).
+        for (int s = 0; s < 3; ++s) r.render(44100);
+        CHECK(r.synth.voice_count() <= 16);
+        for (std::uint8_t k = 40; k < 56; ++k) r.note_off(0, k);
+        for (int s = 0; s < 10; ++s) r.render(44100);
+        CHECK(r.synth.voice_count() == 0);
+        CHECK_FALSE(r.synth.active());
+    }
+}
+
+TEST_CASE("mu: resets and all sound off cut auto-released drum keys and taken-over tails at once") {
+    HVYXG_NEED_TABLES();
+    const auto b = mu_bank();
+    if (!b) return;
+    {
+        test::Rig r(b, 16);
+        tom_takeover(r, 35280);
+        r.sysex({0xF0, 0x43, 0x10, 0x4C, 0x00, 0x00, 0x7E, 0x00, 0xF7});   // XG System On
+        r.render(882);
+        CHECK(r.synth.voice_count() == 0);
+    }
+    {
+        test::Rig r(b, 16);
+        tom_takeover(r, 35280);
+        r.cc(0, 120, 0);
+        r.cc(9, 120, 0);
+        r.render(882);
+        CHECK(r.synth.voice_count() == 0);
+    }
+    {
+        // The toms alone, auto-released and still sounding: all sound off on part 10.
+        test::Rig r(b, 16);
+        r.program(9, 16);
+        r.render(882);
+        for (std::uint8_t k : {41, 43, 45, 47, 48, 50}) r.note_on(9, k, 127);
+        r.render(35280);
+        REQUIRE(r.synth.voice_count() > 0);
+        r.cc(9, 120, 0);
+        r.render(882);
+        CHECK(r.synth.voice_count() == 0);
+    }
+}

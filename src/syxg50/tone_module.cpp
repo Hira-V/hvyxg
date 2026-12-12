@@ -217,12 +217,12 @@ void ToneModule50::follow_clock(const ToneModule& leader) {
 bool ToneModule50::active() const {
     return std::any_of(voices_.begin(), voices_.end(),
                        [](const auto& v) { return v->chip.active() || v->key_delay > 0; }) ||
-           std::any_of(tails_.begin(), tails_.end(), [](const auto& c) { return c.active(); });
+           std::any_of(tails_.begin(), tails_.end(), [](const auto& t) { return t.chip.active(); });
 }
 
 std::size_t ToneModule50::voice_count() const {
     const auto n = std::count_if(voices_.begin(), voices_.end(), [](const auto& v) { return v->chip.active(); }) +
-                   std::count_if(tails_.begin(), tails_.end(), [](const auto& c) { return c.active(); });
+                   std::count_if(tails_.begin(), tails_.end(), [](const auto& t) { return t.chip.active(); });
     return static_cast<std::size_t>(n);
 }
 
@@ -761,8 +761,16 @@ bool ToneModule50::start_element(const midi::Part& part, std::uint8_t note, int 
 // ── voice pool ──────────────────────────────────────────────────────────────────────
 
 void ToneModule50::detach_tail(Voice& v) {
-    auto it = std::find_if(tails_.begin(), tails_.end(), [](const auto& c) { return !c.active(); });
-    if (it != tails_.end()) *it = v.chip;
+    auto it = std::find_if(tails_.begin(), tails_.end(), [](const auto& t) { return !t.chip.active(); });
+    if (it != tails_.end()) {
+        it->chip = v.chip;
+        // A voice still in D1 (a drum key its auto-release freed: stage 5, or 3) leaves D1 for D2
+        // only through the AEG monitor, which no longer visits it once its register set is taken.
+        it->d2_due = v.in_use && (v.stage == 3 || v.stage == 5) && !v.released;
+        it->d2r = v.d2r;
+        it->d2l = v.d2l;
+        it->rr = v.rr;
+    }
     v.chip.stop();
 }
 
@@ -1063,7 +1071,7 @@ void ToneModule50::bind_phys(Voice& v) {
     for (const auto& w : voices_)
         if (w.get() != &v && w->chip.active() && w->chip.phys >= 0) busy[static_cast<std::size_t>(w->chip.phys)] = true;
     for (const auto& t : tails_)
-        if (t.active() && t.phys >= 0) busy[static_cast<std::size_t>(t.phys)] = true;
+        if (t.chip.active() && t.chip.phys >= 0) busy[static_cast<std::size_t>(t.chip.phys)] = true;
     std::size_t p = phys_cursor_;
     for (std::size_t n = 0; n < phys_count_; ++n) {
         p = (phys_cursor_ + n) % phys_count_;
@@ -1089,7 +1097,7 @@ int ToneModule50::phys_status(const Voice& v) const {
     for (const auto& w : voices_)
         if (w->chip.active() && w->chip.phys == v.phys) return w->chip.status();
     for (const auto& t : tails_)
-        if (t.active() && t.phys == v.phys) return t.status();
+        if (t.chip.active() && t.chip.phys == v.phys) return t.chip.status();
     return 0xff;
 }
 
@@ -1230,13 +1238,18 @@ void ToneModule50::sound_off(const midi::Part& part) {
     apply_touch();
     // All sound off (CC120): every voice in the part's list is damped; the AEG monitor then frees it. The mono key list and the portamento source stay.
     for (Voice* vp : part_voices(part)) damp(*vp);
+    // Beyond the DLL: also what is no longer in the list but would sound on by itself -- drum
+    // keys freed by their auto-release, stolen voices on a steal fade, tails.
+    cut_lingering(&part);
 }
 
 void ToneModule50::kill_all(const midi::Part& part) {
     // (mono / poly, part mode, variation connection / insertion-part writes):
-    // the voices as all sound off, then the part's held-key count and mono flags
-    // cleared and the portamento source set to 60 [code, meas].
-    sound_off(part);
+    // the voices as all sound off (the part's list), then the part's held-key count
+    // and mono flags cleared and the portamento source set to 60
+    // [code, meas].
+    apply_touch();
+    for (Voice* vp : part_voices(part)) damp(*vp);
     PartState& ps = parts_[part.id % parts_.size()];
     ps.held_count = 0;
     ps.last_key = 60;
@@ -1305,6 +1318,9 @@ void ToneModule50::reset() {
     // A reset: every register set is damped and freed (its chip
     // voice fades on), the free-voice FIFO restarts at 0, 1, …
     // and every part's note state is cleared [code, meas].
+    // The parts' kills (front end) damped the voices in their lists; what else would sound on by
+    // itself -- freed drum keys, steal fades, tails -- is damped here, so a reset cuts it all.
+    cut_lingering(nullptr);
     for (auto& vp : voices_) {
         Voice& v = *vp;
         if (v.in_use && v.chip.active()) detach_tail(v);
@@ -1799,9 +1815,44 @@ void ToneModule50::render(Buses& buses) {
     issue(*cur);
     finish(*prev);
     finish(*cur);
-    for (auto& t : tails_)
-        if (t.active()) t.render(buses, rt_, ctx_.interpolation);
+    render_tails(buses);
     samples_ += kBlock;
+}
+
+void ToneModule50::render_tails(Buses& buses) {
+    for (Tail& t : tails_) {
+        if (!t.chip.active()) continue;
+        t.chip.render(buses, rt_, ctx_.interpolation);
+        if (!t.chip.active()) continue;
+        // What the tail's register set would have done, had a new note not taken it: the
+        // monitor's D1 → D2 step (`monitor`, stages 3 / 5) once D1 is reached.
+        if (t.d2_due) {
+            if (t.chip.decay_reached()) {
+                t.d2_due = false;
+                t.chip.set_decay(t.d2r, t.d2l);
+            }
+        } else if (t.chip.holding() && !t.chip.steal_fading()) {
+            // Settled on a level it would hold for good -- no register set, note-off or cut
+            // reaches it any more: released at its voice's release rate instead (a steal fade
+            // ends it anyway).
+            t.chip.set_decay(t.rr | 0x80, 0xff);
+        }
+    }
+}
+
+void ToneModule50::cut_lingering(const midi::Part* part) {
+    for (auto& vp : voices_) {
+        Voice& v = *vp;
+        if (!v.in_use || !v.queued || !v.chip.active() || v.chip.releasing()) continue;
+        if (part != nullptr && v.part != part) continue;
+        damp(v);
+    }
+    for (Tail& t : tails_) {
+        if (!t.chip.active() || t.chip.releasing()) continue;
+        if (part != nullptr && t.chip.part() != part->id) continue;
+        t.d2_due = false;
+        t.chip.set_decay(kDamp, 0xff);
+    }
 }
 
 } // namespace hvyxg::syxg50

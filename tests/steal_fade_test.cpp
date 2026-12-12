@@ -62,7 +62,45 @@ void check_engine(bool syxg50) {
     CHECK(std::equal(dll.begin() + 2 * after, dll.end(), fade.begin() + 2 * after));
 }
 
+/// Synth::Options::steal_fade_ms: "All sound off and resets still cut at once" -- the stolen
+/// voices still fading out included (a 2 s fade, so only a cut ends them in time).
+void check_cuts(bool syxg50) {
+    for (const bool reset : {true, false}) {
+        CAPTURE(reset);
+        hvyxg::Synth::Options o;
+        o.tables = test::tables();
+        o.bank = test::bank(syxg50);
+        o.max_polyphony = 32;
+        o.steal_fade_ms = 2000.0f;
+        hvyxg::Synth s(o);
+        const auto send = [&](std::initializer_list<std::uint8_t> m) { s.midi(std::vector<std::uint8_t>(m)); };
+        send({0xF0, 0x43, 0x10, 0x4C, 0x00, 0x00, 0x7E, 0x00, 0xF7});
+        send({0xC0, 16});
+        send({0xC1, 16});
+        std::vector<float> out(2 * kHalf);
+        for (std::uint8_t k = 40; k < 72; ++k) send({0x90, k, 100});
+        s.render(out.data(), 4410);
+        for (std::uint8_t k = 40; k < 72; ++k) send({0x91, k, 100});
+        s.render(out.data(), 441);
+        REQUIRE(s.voice_count() > o.max_polyphony);   // stolen voices fading
+        if (reset) {
+            send({0xF0, 0x43, 0x10, 0x4C, 0x00, 0x00, 0x7E, 0x00, 0xF7});
+        } else {
+            send({0xB0, 120, 0});
+            send({0xB1, 120, 0});
+        }
+        s.render(out.data(), 882);   // 20 ms
+        CHECK(s.voice_count() == 0);
+    }
+}
+
 } // namespace
+
+TEST_CASE("steal_fade: resets and all sound off cut fading stolen voices") {
+    HVYXG_NEED_TABLES();
+    if (test::bank(true)) check_cuts(true);
+    if (test::bank(false)) check_cuts(false);
+}
 
 TEST_CASE("steal_fade_2006le") {
     HVYXG_NEED_TABLES();
