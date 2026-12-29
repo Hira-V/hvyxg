@@ -45,7 +45,11 @@ inline void walk_lanes(std::int32_t pos, std::uint32_t frac, std::int32_t inc_in
     const vuint32m2_t f = __riscv_vadd_vx_u32m2(lo, frac, vl);
     const vbool16_t carry = __riscv_vmsltu_vx_u32m2_b16(f, frac, vl);
     vuint32m2_t whole = __riscv_vadd_vv_u32m2(__riscv_vmul_vx_u32m2(k, static_cast<std::uint32_t>(inc_int), vl), hi, vl);
+#if defined(__riscv_xtheadvector)
     whole = __riscv_vadd_vx_u32m2_m(carry, whole, 1, vl);
+#else
+    whole = __riscv_vadd_vx_u32m2_mu(carry, whole, whole, 1, vl);
+#endif
     pos_out = __riscv_vadd_vx_i32m2(__riscv_vreinterpret_v_u32m2_i32m2(whole), pos, vl);
     frac_out = f;
 }
@@ -181,7 +185,7 @@ __attribute__((noinline)) void segment8_linear(const Walk50& w, std::int32_t inc
         const vuint32m4_t f = __riscv_vadd_vx_u32m4(lo, w.frac, vl);
         const vbool8_t carry = __riscv_vmsltu_vx_u32m4_b8(f, w.frac, vl);
         vuint32m4_t whole = __riscv_vadd_vv_u32m4(__riscv_vmul_vx_u32m4(kk, static_cast<std::uint32_t>(inc_int), vl), hi, vl);
-        whole = __riscv_vadd_vx_u32m4_m(carry, whole, 1, vl);
+        whole = __riscv_vadd_vx_u32m4_mu(carry, whole, whole, 1, vl);
         const vint32m4_t lpos = __riscv_vadd_vx_i32m4(__riscv_vreinterpret_v_u32m4_i32m4(whole), w.pos, vl);
         const vfloat32m4_t t = __riscv_vfmul_vf_f32m4(__riscv_vfcvt_f_xu_v_f32m4(f, vl), 1.0f / 4294967296.0f, vl);
         vuint8m1_t b0, b1;
@@ -229,7 +233,7 @@ __attribute__((noinline)) void segment8_hermite(const Walk50& w, std::int32_t in
         const vuint32m4_t f = __riscv_vadd_vx_u32m4(lo, w.frac, vl);
         const vbool8_t carry = __riscv_vmsltu_vx_u32m4_b8(f, w.frac, vl);
         vuint32m4_t whole = __riscv_vadd_vv_u32m4(__riscv_vmul_vx_u32m4(kk, static_cast<std::uint32_t>(inc_int), vl), hi, vl);
-        whole = __riscv_vadd_vx_u32m4_m(carry, whole, 1, vl);
+        whole = __riscv_vadd_vx_u32m4_mu(carry, whole, whole, 1, vl);
         // index from sample -pre (the first point: x0, or xm1 for Hermite)
         vuint32m4_t i0 = __riscv_vadd_vx_u32m4(whole, static_cast<std::uint32_t>(w.pos + w.pre - (hermite ? 1 : 0)), vl);
         if (!w.pcm8) i0 = __riscv_vsll_vx_u32m4(i0, 1, vl);
@@ -302,7 +306,7 @@ __attribute__((noinline)) void segment16_linear(const Walk50& w, std::int32_t in
         const vuint32m4_t f = __riscv_vadd_vx_u32m4(lo, w.frac, vl);
         const vbool8_t carry = __riscv_vmsltu_vx_u32m4_b8(f, w.frac, vl);
         vuint32m4_t whole = __riscv_vadd_vv_u32m4(__riscv_vmul_vx_u32m4(kk, static_cast<std::uint32_t>(inc_int), vl), hi, vl);
-        whole = __riscv_vadd_vx_u32m4_m(carry, whole, 1, vl);
+        whole = __riscv_vadd_vx_u32m4_mu(carry, whole, whole, 1, vl);
         // index from sample -pre (the first point: x0, or xm1 for Hermite)
         vuint32m4_t i0 = __riscv_vadd_vx_u32m4(whole, static_cast<std::uint32_t>(w.pos + w.pre - (hermite ? 1 : 0)), vl);
         if (!w.pcm8) i0 = __riscv_vsll_vx_u32m4(i0, 1, vl);
@@ -387,7 +391,7 @@ __attribute__((noinline)) void segment16_hermite(const Walk50& w, std::int32_t i
         const vuint32m4_t f = __riscv_vadd_vx_u32m4(lo, w.frac, vl);
         const vbool8_t carry = __riscv_vmsltu_vx_u32m4_b8(f, w.frac, vl);
         vuint32m4_t whole = __riscv_vadd_vv_u32m4(__riscv_vmul_vx_u32m4(kk, static_cast<std::uint32_t>(inc_int), vl), hi, vl);
-        whole = __riscv_vadd_vx_u32m4_m(carry, whole, 1, vl);
+        whole = __riscv_vadd_vx_u32m4_mu(carry, whole, whole, 1, vl);
         // index from sample -pre (the first point: x0, or xm1 for Hermite)
         vuint32m4_t i0 = __riscv_vadd_vx_u32m4(whole, static_cast<std::uint32_t>(w.pos + w.pre - (hermite ? 1 : 0)), vl);
         if (!w.pcm8) i0 = __riscv_vsll_vx_u32m4(i0, 1, vl);
